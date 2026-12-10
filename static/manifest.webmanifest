@@ -1,0 +1,25 @@
+{
+  "name": "Melody Studio — 찬양 멜로디 플레이어",
+  "short_name": "Melody Play",
+  "description": "악보 판독 및 피아노 단선율 찬양 백그라운드 플레이어",
+  "start_url": "/play",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#2563eb",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

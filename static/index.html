@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Melody Studio — Gemini 악보 판독 & MP3 제작기</title>
+  <meta name="theme-color" content="#2563eb" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Melody Studio" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="/static/icons/icon-192.png" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232563eb'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-size='38' fill='white'%3E%E2%99%AA%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon">♪</div>
+      <div>
+        <h1>Melody Studio</h1>
+        <p class="subtitle">Gemini Vision 악보 판독 · Python 박자 검증 · FluidSynth + FFmpeg MP3 제작</p>
+      </div>
+    </div>
+    <div id="status-badges" class="status-badges">
+      <span class="badge badge-muted">시스템 상태 확인 중...</span>
+    </div>
+    <a href="/play" class="btn btn-primary btn-sm">▶ /play 플레이어</a>
+  </header>
+
+  <main class="layout">
+    <!-- Left Column: Upload & Saved Scores -->
+    <section class="panel upload-panel">
+      <h2>① 악보 이미지 입력 & Gemini 판독</h2>
+
+      <div id="dropzone" class="dropzone">
+        <input type="file" id="file-input" accept="image/png,image/jpeg,image/webp" multiple hidden />
+        <div class="dropzone-content" id="dropzone-content">
+          <div class="drop-icon">🎼</div>
+          <p><strong>악보 이미지를 드래그하거나 클릭해서 업로드</strong></p>
+          <p class="hint">PNG, JPG, WEBP · 2장 이상 선택 시 1페이지→2페이지 순차 연결</p>
+        </div>
+        <img id="preview-img" class="preview-img hidden" alt="업로드한 악보 미리보기" />
+      </div>
+
+      <div id="selected-files-wrap" class="selected-files-wrap hidden">
+        <div class="selected-files-head">
+          <span id="selected-files-count">선택된 악보 (0장)</span>
+          <div class="btn-row">
+            <button type="button" id="add-page-btn" class="btn-text">+ 페이지 추가</button>
+            <button type="button" id="clear-pages-btn" class="btn-text" style="color:#b91c1c;">비우기</button>
+          </div>
+        </div>
+        <ul id="selected-files-list" class="selected-files-list"></ul>
+      </div>
+
+      <div class="form-grid">
+        <label class="field">
+          <span>악보 인식 엔진 (OMR / Gemini)</span>
+          <select id="model-select">
+            <option value="homr-local" selected>homr-local (로컬 OMR · 무료 · API 키 불필요 · 권장)</option>
+            <option value="gemini-4-carbon">gemini-4-carbon (최고 정밀 추론 · 유료 티어)</option>
+            <option value="gemini-4-neon">gemini-4-neon (고정밀 판독 · 유료 티어)</option>
+            <option value="gemini-4-hydrogen">gemini-4-hydrogen (빠른 멀티모달)</option>
+          </select>
+        </label>
+
+        <label class="field">
+          <span>판독 깊이 (Thinking Level)</span>
+          <select id="thinking-select">
+            <option value="high" selected>정밀 (high · 최고 정확도 권장)</option>
+            <option value="medium">균형 (medium)</option>
+            <option value="low">빠름 (low)</option>
+          </select>
+        </label>
+
+        <div class="field" id="api-key-field">
+          <span>Gemini API Key <small id="api-key-hint">(한 번 입력하면 .env에 자동 저장)</small></span>
+          <div class="input-with-btn">
+            <input type="password" id="api-key-input" placeholder="AIza..." autocomplete="off" />
+            <button type="button" id="save-key-btn" class="btn btn-secondary btn-sm">저장</button>
+          </div>
+        </div>
+      </div>
+
+      <label class="checkbox-row">
+        <input type="checkbox" id="force-reanalyze" />
+        <span>캐시 무시하고 Gemini로 새로 판독하기</span>
+      </label>
+
+      <div class="btn-row">
+        <button id="analyze-btn" class="btn btn-primary" disabled>Gemini로 악보 판독</button>
+        <button id="cancel-analyze-btn" class="btn btn-outline hidden">중단</button>
+        <button id="sample-btn" class="btn btn-secondary">샘플 악보 불러오기</button>
+      </div>
+
+      <div id="analyze-status" class="notice hidden"></div>
+      <div id="progress-wrap" class="progress-wrap hidden">
+        <div class="progress-track"><div id="progress-fill" class="progress-fill"></div></div>
+        <div id="line-progress-list" class="line-progress-list"></div>
+      </div>
+
+      <hr class="divider" />
+
+      <div class="saved-header">
+        <h3>저장된 악보 (API 재호출 없이 재사용)</h3>
+        <button id="refresh-scores-btn" class="btn-text">새로고침</button>
+      </div>
+      <ul id="saved-scores-list" class="saved-list">
+        <li class="empty-hint">저장된 악보가 없습니다.</li>
+      </ul>
+    </section>
+
+    <!-- Right Column: Controls, BPM Calculator, Audio Player, Validation & Editor -->
+    <section class="workspace-col">
+      <!-- Audio Synthesis & BPM Calculator -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>② 연주 설정 & MP3 생성 <span class="pill-free">API 비용 0원</span></h2>
+          <div id="score-meta" class="meta-chips"></div>
+        </div>
+
+        <div class="controls-grid">
+          <div class="control-box">
+            <div class="control-top">
+              <label for="bpm-slider">연주 속도 (BPM)</label>
+              <strong id="bpm-value">90 BPM</strong>
+            </div>
+            <input type="range" id="bpm-slider" min="40" max="200" value="90" />
+            <div class="preset-row">
+              <button class="preset-btn" data-bpm="60">60</button>
+              <button class="preset-btn" data-bpm="67">67</button>
+              <button class="preset-btn" data-bpm="80">80</button>
+              <button class="preset-btn" data-bpm="100">100</button>
+              <button class="preset-btn" data-bpm="120">120</button>
+            </div>
+          </div>
+
+          <div class="control-box">
+            <div class="control-top">
+              <label for="transpose-slider">조옮김 (반음 단위)</label>
+              <strong id="transpose-value">0 (원키)</strong>
+            </div>
+            <input type="range" id="transpose-slider" min="-12" max="12" value="0" />
+            <div class="preset-row">
+              <button class="transpose-btn" data-tr="-2">-2</button>
+              <button class="transpose-btn" data-tr="-1">-1</button>
+              <button class="transpose-btn" data-tr="0">원키</button>
+              <button class="transpose-btn" data-tr="1">+1</button>
+              <button class="transpose-btn" data-tr="2">+2</button>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>악기 음색 (SoundFont / GM)</span>
+            <select id="instrument-select"></select>
+          </label>
+
+          <label class="field">
+            <span>반복 연주</span>
+            <select id="repeat-select">
+              <option value="1">1회 연주</option>
+              <option value="2">2회 반복</option>
+              <option value="3">3회 반복</option>
+              <option value="4">4회 반복</option>
+            </select>
+          </label>
+
+          <div class="field">
+            <span>조표 보정 <small>(OMR 조표 누락 시 ♯/♭ 일괄 적용)</small></span>
+            <div class="input-with-btn">
+              <select id="key-fix-select">
+                <option value="C major">C major (조표 없음)</option>
+                <option value="G major">G major (♯1: F♯)</option>
+                <option value="D major">D major (♯2: F♯, C♯)</option>
+                <option value="A major">A major (♯3: F♯, C♯, G♯)</option>
+                <option value="E major">E major (♯4: F♯, C♯, G♯, D♯)</option>
+                <option value="B major">B major (♯5)</option>
+                <option value="F major">F major (♭1: B♭)</option>
+                <option value="Bb major">Bb major (♭2: B♭, E♭)</option>
+                <option value="Eb major">Eb major (♭3: B♭, E♭, A♭)</option>
+                <option value="Ab major">Ab major (♭4)</option>
+                <option value="Db major">Db major (♭5)</option>
+              </select>
+              <button type="button" id="apply-key-btn" class="btn btn-secondary btn-sm" disabled>적용</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live BPM Note Duration Calculator -->
+        <div class="bpm-calc">
+          <div class="bpm-calc-title">BPM에 따른 음표 연주 시간 계산기 <code>연주시간 = 박자 × (60 / BPM)</code></div>
+          <div class="note-durations">
+            <div class="dur-card"><span class="sym">𝅝</span><small>온음표 (4박)</small><strong id="dur-whole">2.667초</strong></div>
+            <div class="dur-card"><span class="sym">𝅗𝅥</span><small>2분음표 (2박)</small><strong id="dur-half">1.333초</strong></div>
+            <div class="dur-card"><span class="sym">♩</span><small>4분음표 (1박)</small><strong id="dur-quarter">0.667초</strong></div>
+            <div class="dur-card"><span class="sym">♪</span><small>8분음표 (0.5박)</small><strong id="dur-eighth">0.333초</strong></div>
+            <div class="dur-card"><span class="sym">𝅘𝅥𝅯</span><small>16분음표 (0.25박)</small><strong id="dur-sixteenth">0.167초</strong></div>
+          </div>
+        </div>
+
+        <div class="render-bar">
+          <label class="checkbox-row inline">
+            <input type="checkbox" id="metronome-check" />
+            <span>메트로놈 클릭 포함 (MIDI/FluidSynth)</span>
+          </label>
+          <div class="btn-row">
+            <button id="send-to-play-main-btn" class="btn btn-secondary" disabled>▶ /play로 보내기</button>
+            <button id="render-btn" class="btn btn-primary" disabled>MP3 연주 생성 (192 kbps)</button>
+          </div>
+        </div>
+
+        <div id="player-box" class="player-box hidden">
+          <div class="player-info">
+            <span id="render-engine-badge" class="badge badge-ok"></span>
+            <span id="render-duration-text" class="hint"></span>
+          </div>
+          <audio id="audio-player" controls></audio>
+          <div class="download-row">
+            <a id="download-audio" class="btn btn-secondary" download>MP3 다운로드</a>
+            <a id="download-wav" class="btn btn-outline" download>고음질 WAV 다운로드</a>
+            <a id="download-midi" class="btn btn-outline" download>MIDI 다운로드</a>
+          </div>
+        </div>
+      </div>
+
+      <!-- Measure Validation & JSON Editor -->
+      <div class="panel">
+        <div class="panel-header">
+          <h2>③ Python 마디별 박자 검증 & 음표 데이터 편집</h2>
+          <div class="tabs">
+            <button type="button" id="play-full-song-btn" class="btn btn-primary btn-sm" disabled>▶ 전체 곡 듣기</button>
+            <button type="button" id="stop-preview-btn" class="btn btn-outline btn-sm" disabled>■ 정지</button>
+            <button class="tab-btn active" data-tab="measures">마디별 보기</button>
+            <button class="tab-btn" data-tab="json">JSON 직접 수정</button>
+          </div>
+        </div>
+
+        <div id="validation-summary" class="validation-summary empty-hint">
+          악보를 판독하거나 샘플 악보를 불러오면 마디별 박자 검증 결과가 표시됩니다.
+        </div>
+
+        <div id="tab-measures" class="tab-pane active">
+          <p class="hint" style="margin:0 0 10px;">음표를 클릭하면 <strong>음높이·길이·붙임줄</strong>을 바로 수정할 수 있고, 마디 상단 <strong>도돌이표/1·2번 괄호</strong>도 설정할 수 있습니다.</p>
+          <div id="measures-grid" class="measures-grid"></div>
+        </div>
+
+        <div id="tab-json" class="tab-pane">
+          <p class="hint">음높이(MIDI 번호)나 박자(beats)가 잘못 판독된 경우 아래 JSON을 수정 후 저장하면 API 재호출 없이 즉시 반영됩니다.</p>
+          <textarea id="json-editor" class="json-editor" spellcheck="false"></textarea>
+          <div class="btn-row">
+            <button id="save-json-btn" class="btn btn-primary" disabled>수정 사항 저장 및 재검증</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Note Editor Modal -->
+  <div id="note-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="note-modal-title">음표 편집</h3>
+        <button type="button" id="note-modal-close" class="btn-text">닫기 ✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <span>음높이 (MIDI)</span>
+          <select id="edit-note-midi"></select>
+          <div class="preset-row">
+            <button type="button" class="preset-btn" data-shift="-12">-1옥타브</button>
+            <button type="button" class="preset-btn" data-shift="-1">♭ -1반음</button>
+            <button type="button" class="preset-btn" data-shift="1">♯ +1반음</button>
+            <button type="button" class="preset-btn" data-shift="12">+1옥타브</button>
+            <button type="button" class="preset-btn" id="edit-note-rest-btn">쉼표</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <span>음표 길이 (박자)</span>
+          <input type="number" id="edit-note-beats" min="0.125" max="16" step="0.125" value="1" />
+          <div class="preset-row">
+            <button type="button" class="preset-btn dur-preset" data-beats="0.25">0.25 (16분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="0.5">0.5 (8분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="0.75">0.75 (점8분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="1">1 (4분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="1.5">1.5 (점4분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="2">2 (2분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="3">3 (점2분)</button>
+            <button type="button" class="preset-btn dur-preset" data-beats="4">4 (온음표)</button>
+          </div>
+        </div>
+
+        <label class="checkbox-row inline">
+          <input type="checkbox" id="edit-note-tie" />
+          <span>다음 같은 음과 붙임줄 (⌒ tie)</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="edit-note-delete" class="btn btn-outline btn-sm" style="color:#b91c1c;border-color:#fca5a5;">삭제</button>
+        <button type="button" id="edit-note-add-after" class="btn btn-secondary btn-sm">뒤에 추가</button>
+        <button type="button" id="edit-note-save" class="btn btn-primary btn-sm">적용 및 저장</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Measure Repeat / Ending Modal -->
+  <div id="measure-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="measure-modal-title">마디 도돌이표 / 1·2번 괄호 설정</h3>
+        <button type="button" id="measure-modal-close" class="btn-text">닫기 ✕</button>
+      </div>
+      <div class="modal-body">
+        <label class="field">
+          <span>도돌이표 (Repeat)</span>
+          <select id="edit-measure-repeat">
+            <option value="">없음</option>
+            <option value="start">|: 도돌이표 시작 (repeat start)</option>
+            <option value="end">:| 도돌이표 끝 (되돌아가기)</option>
+            <option value="both">:| |: 끝 &amp; 새 시작</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>1·2번 괄호 (Volta Ending)</span>
+          <select id="edit-measure-ending">
+            <option value="">없음 (일반 마디)</option>
+            <option value="1">1. (1번 괄호 — 첫 번째만 연주, 두 번째 건너뜀)</option>
+            <option value="2">2. (2번 괄호 — 도돌이 후 두 번째에 연주)</option>
+            <option value="3">3. (3번 괄호)</option>
+          </select>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="edit-measure-save" class="btn btn-primary btn-sm">저장</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

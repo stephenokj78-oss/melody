@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+tools/
+assets/*.sf2
+*.mp3
+*.wav
+*.mid
+.pytest_cache/
